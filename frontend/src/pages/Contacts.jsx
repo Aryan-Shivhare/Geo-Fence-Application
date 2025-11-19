@@ -1,14 +1,82 @@
-import React from "react";
-import Sidebar from "../components/Sidebar";
+import { useEffect, useState } from "react";
+import { useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
+import { toast, ToastContainer } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
 import ContactForm from "../components/ContactForm";
 import ContactTable from "../components/ContactTable.jsx";
+import Sidebar from "../components/Sidebar";
 import { useSidebar } from "../context/SidebarContext";
 
 function Contacts() {
   const { isCollapsed } = useSidebar();
+  const navigate = useNavigate();
+  const { token, isAuthenticated } = useSelector((state) => state.auth);
+  const [contacts, setContacts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [stats, setStats] = useState({
+    total: 0,
+    active: 0,
+    notificationsSent: 0,
+  });
+
+  // Check authentication
+  useEffect(() => {
+    if (!isAuthenticated) {
+      toast.error("Please login to access this page");
+      navigate("/login");
+    }
+  }, [isAuthenticated, navigate]);
+
+  // Fetch contacts
+  const fetchContacts = async () => {
+    if (!token) return;
+    
+    try {
+      setLoading(true);
+      const res = await fetch("/api/contacts", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (data.success) {
+        setContacts(data.data || []);
+        setStats({
+          total: data.data.length,
+          active: data.data.filter(c => c.isActive).length,
+          notificationsSent: 0, // This would come from alerts data
+        });
+      }
+    } catch (err) {
+      console.error("Error fetching contacts:", err);
+      toast.error("⚠️ Failed to fetch contacts");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAuthenticated && token) {
+      fetchContacts();
+    }
+  }, [isAuthenticated, token]);
+
+  // Filter contacts based on search
+  const filteredContacts = contacts.filter(contact =>
+    contact.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (contact.email && contact.email.toLowerCase().includes(searchTerm.toLowerCase())) ||
+    (contact.mobile && contact.mobile.includes(searchTerm))
+  );
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-900 via-purple-900 to-violet-900 flex">
+      <ToastContainer position="top-right" autoClose={3000} />
+      
       {/* Font Awesome */}
       <link
         rel="stylesheet"
@@ -34,7 +102,9 @@ function Contacts() {
 
             <div className="flex items-center gap-2 px-4 py-2 bg-white/10 backdrop-blur-xl border border-white/20 rounded-xl">
               <i className="fas fa-info-circle text-blue-400"></i>
-              <span className="text-white text-sm font-medium">Total Contacts: 0</span>
+              <span className="text-white text-sm font-medium">
+                Total Contacts: {loading ? "..." : stats.total}
+              </span>
             </div>
           </div>
         </div>
@@ -47,7 +117,9 @@ function Contacts() {
                 <i className="fas fa-user-friends text-white text-xl"></i>
               </div>
             </div>
-            <div className="text-3xl font-bold text-white mb-1">0</div>
+            <div className="text-3xl font-bold text-white mb-1">
+              {loading ? "..." : stats.total}
+            </div>
             <div className="text-purple-200 text-sm">Total Contacts</div>
           </div>
 
@@ -57,7 +129,9 @@ function Contacts() {
                 <i className="fas fa-check-circle text-white text-xl"></i>
               </div>
             </div>
-            <div className="text-3xl font-bold text-white mb-1">0</div>
+            <div className="text-3xl font-bold text-white mb-1">
+              {loading ? "..." : stats.active}
+            </div>
             <div className="text-purple-200 text-sm">Active Contacts</div>
           </div>
 
@@ -67,7 +141,9 @@ function Contacts() {
                 <i className="fas fa-bell text-white text-xl"></i>
               </div>
             </div>
-            <div className="text-3xl font-bold text-white mb-1">0</div>
+            <div className="text-3xl font-bold text-white mb-1">
+              {stats.notificationsSent}
+            </div>
             <div className="text-purple-200 text-sm">Notifications Sent</div>
           </div>
         </div>
@@ -82,14 +158,14 @@ function Contacts() {
           </div>
           
           <div className="p-6">
-            <ContactForm />
+            <ContactForm onContactAdded={fetchContacts} />
           </div>
         </div>
 
         {/* Contacts Table Container */}
         <div className="bg-white/10 backdrop-blur-xl rounded-2xl border border-white/20 overflow-hidden hover:shadow-xl hover:shadow-purple-500/20 transition-all duration-300">
           <div className="p-6 border-b border-white/20">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-4">
               <h2 className="text-2xl font-bold text-white flex items-center">
                 <i className="fas fa-address-book mr-3 text-purple-400"></i>
                 Contact List
@@ -100,6 +176,8 @@ function Contacts() {
                 <input
                   type="text"
                   placeholder="Search contacts..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
                   className="px-4 py-2 pl-10 bg-white/5 border border-white/20 rounded-xl text-white placeholder-purple-300/50 focus:outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-500/20 transition-all"
                 />
                 <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-purple-300"></i>
@@ -108,7 +186,24 @@ function Contacts() {
           </div>
           
           <div className="p-6">
-            <ContactTable />
+            {loading ? (
+              <div className="text-center py-12">
+                <i className="fas fa-spinner fa-spin text-6xl text-purple-400 mb-4"></i>
+                <p className="text-white text-xl">Loading contacts...</p>
+              </div>
+            ) : filteredContacts.length === 0 ? (
+              <div className="text-center py-12">
+                <i className="fas fa-user-slash text-6xl text-purple-300/30 mb-4"></i>
+                <p className="text-purple-300 text-lg">
+                  {searchTerm ? "No contacts found matching your search" : "No contacts added yet"}
+                </p>
+                <p className="text-purple-400/50 text-sm mt-2">
+                  {searchTerm ? "Try a different search term" : "Add your first emergency contact above"}
+                </p>
+              </div>
+            ) : (
+              <ContactTable contacts={filteredContacts} onContactUpdated={fetchContacts} />
+            )}
           </div>
         </div>
 

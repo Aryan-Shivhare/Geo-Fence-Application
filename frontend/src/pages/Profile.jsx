@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useDispatch } from "react-redux";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import Sidebar from "../components/Sidebar";
 import { useSidebar } from "../context/SidebarContext";
-import { useDispatch } from "react-redux";
 import { updateProfile } from "../redux/slices/authSlice";
 
 function Profile() {
   const { isCollapsed } = useSidebar();
+  const dispatch = useDispatch();
   const token = localStorage.getItem("token");
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
@@ -33,7 +34,7 @@ function Profile() {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
-      const dispatch = useDispatch();
+      
       if (data.success) {
         setProfile({
           name: data.data.name,
@@ -41,7 +42,6 @@ function Profile() {
           mobile: data.data.mobile,
         });
         dispatch(updateProfile(data.data));
-        toast.success("✅ Profile updated successfully!");
       } else {
         toast.error("⚠️ Failed to fetch profile details.");
       }
@@ -75,6 +75,7 @@ function Profile() {
       const data = await res.json();
       if (data.success) {
         toast.success("✅ Profile updated successfully!");
+        dispatch(updateProfile(data.data));
         localStorage.setItem("user", JSON.stringify(data.data));
       } else {
         toast.error(data.message || "Failed to update profile.");

@@ -1,10 +1,10 @@
-import React, { useState } from "react";
+import { useState } from "react";
+import { FaBell, FaChevronLeft, FaChevronRight, FaCog, FaHistory, FaHome, FaMapMarkerAlt, FaSignOutAlt, FaUserFriends } from "react-icons/fa";
+import { useDispatch, useSelector } from "react-redux";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { FaHome, FaBell, FaCog, FaSignOutAlt, FaMapMarkerAlt, FaUserFriends, FaHistory, FaChevronLeft, FaChevronRight } from "react-icons/fa";
-import LogoutPopup from "./LogoutModal";
 import { useSidebar } from "../context/SidebarContext"; // Import context
-import { useDispatch } from "react-redux";
 import { logout } from "../redux/slices/authSlice";
+import LogoutPopup from "./LogoutModal";
 
 
 function Sidebar() {
@@ -12,6 +12,7 @@ function Sidebar() {
   const { isCollapsed, setIsCollapsed } = useSidebar(); // Use context instead of local state
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useSelector((state) => state.auth); // Get user from Redux
 
   // Check if route is active
   const isActive = (path) => location.pathname === path;
@@ -20,9 +21,30 @@ function Sidebar() {
   const dispatch = useDispatch();
 
   const handleLogout = () => {
-    dispatch(logout());
-    setShowLogout(false);
-    navigate("/login");
+    try {
+      // Clear Redux state
+      dispatch(logout());
+      
+      // Close modal
+      setShowLogout(false);
+      
+      // Clear any additional session data
+      sessionStorage.clear();
+      
+      // Navigate to homepage
+      navigate("/", { replace: true });
+      
+      // Force reload to clear any cached state
+      setTimeout(() => {
+        window.location.href = "/";
+      }, 100);
+    } catch (error) {
+      console.error("Logout error:", error);
+      // Fallback: force clear and redirect to homepage
+      localStorage.clear();
+      sessionStorage.clear();
+      window.location.href = "/";
+    }
   };
 
   const menuItems = [
@@ -114,16 +136,16 @@ function Sidebar() {
             {!isCollapsed ? (
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-blue-600 rounded-lg flex items-center justify-center text-white font-bold">
-                  U
+                  {user?.name ? user.name.charAt(0).toUpperCase() : "U"}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-white font-medium text-sm truncate">User Name</p>
-                  <p className="text-purple-300 text-xs truncate">user@example.com</p>
+                  <p className="text-white font-medium text-sm truncate">{user?.name || "User Name"}</p>
+                  <p className="text-purple-300 text-xs truncate">{user?.email || "user@example.com"}</p>
                 </div>
               </div>
             ) : (
               <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-blue-600 rounded-lg flex items-center justify-center text-white font-bold">
-                U
+                {user?.name ? user.name.charAt(0).toUpperCase() : "U"}
               </div>
             )}
           </div>

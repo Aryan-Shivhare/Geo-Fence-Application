@@ -1,10 +1,21 @@
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
 import { Link, useNavigate } from "react-router-dom";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
+import { loginSuccess } from "../redux/slices/authSlice";
 
 function Register() {
   const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const { isAuthenticated } = useSelector((state) => state.auth);
+
+  // Redirect if already logged in
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
 
   const [step, setStep] = useState(1); // 1 = Register form, 2 = OTP verification
   const [loading, setLoading] = useState(false);
@@ -55,15 +66,32 @@ function Register() {
         }),
       });
 
-      const data = await res.json();
-      console.log(data);
+      // Robust parsing: handle JSON, empty or text responses
+      let data = null;
+      const contentType = res.headers.get("content-type") || "";
+      try {
+        if (contentType.includes("application/json")) {
+          data = await res.json();
+        } else {
+          const text = await res.text();
+          try { data = JSON.parse(text); } catch (e) { data = { success: res.ok, message: text || (res.ok ? 'OK' : 'Server error') }; }
+        }
+      } catch (parseErr) {
+        console.warn('Response parse failed', parseErr);
+        const text = await res.text().catch(() => '');
+        data = { success: res.ok, message: text || 'Unexpected server response' };
+      }
 
-      if (data.success) {
+      console.log('Register response:', res.status, data);
+
+      if (data && data.success) {
         toast.info("📩 OTPs sent to your email and mobile");
-        setUserId(data.data.userId);
+        setUserId(data.data?.userId || "");
         setStep(2);
       } else {
-        toast.error(data.message || "Registration failed!");
+        // Prefer server-sent message, fall back to status text
+        const msg = (data && (data.message || data.error)) || res.statusText || 'Registration failed';
+        toast.error(msg);
       }
     } catch (err) {
       console.error("Register error:", err);
@@ -98,8 +126,15 @@ function Register() {
       const data = await res.json();
 
       if (data.success) {
+        // Store in localStorage
         localStorage.setItem("token", data.data.token);
         localStorage.setItem("user", JSON.stringify(data.data.user));
+
+        // Update Redux state
+        dispatch(loginSuccess({
+          user: data.data.user,
+          token: data.data.token
+        }));
 
         toast.success("🎉 Account verified successfully!", {
           position: "top-right",

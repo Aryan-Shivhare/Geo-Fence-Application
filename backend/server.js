@@ -51,50 +51,50 @@ app.get('/health', (req, res) => {
 // const MLData = require('./models/MLData');
 
 // Run every minute to check for expired geofences
-cron.schedule('* * * * *', async () => {
-  try {
-    const expiredGeofences = await Geofence.find({
-      expiresAt: { $lte: new Date() },
-      isActive: true
-    }).populate('userId');
+// cron.schedule('* * * * *', async () => {
+//   try {
+//     const expiredGeofences = await Geofence.find({
+//       expiresAt: { $lte: new Date() },
+//       isActive: true
+//     }).populate('userId');
 
-    for (const geofence of expiredGeofences) {
-      // Move to past geofences
-      await PastGeofence.create({
-        userId: geofence.userId,
-        originalGeofenceId: geofence._id,
-        name: geofence.name,
-        latitude: geofence.latitude,
-        longitude: geofence.longitude,
-        radius: geofence.radius,
-        duration: geofence.duration,
-        geofenceCreatedAt: geofence.createdAt,
-        crossCount: geofence.crossCount,
-        weatherConditions: geofence.weatherConditions,
-        geofenceExpiredAt: geofence.expiresAt
-      });
+//     for (const geofence of expiredGeofences) {
+//       // Move to past geofences
+//       await PastGeofence.create({
+//         userId: geofence.userId,
+//         originalGeofenceId: geofence._id,
+//         name: geofence.name,
+//         latitude: geofence.latitude,
+//         longitude: geofence.longitude,
+//         radius: geofence.radius,
+//         duration: geofence.duration,
+//         geofenceCreatedAt: geofence.createdAt,
+//         crossCount: geofence.crossCount,
+//         weatherConditions: geofence.weatherConditions,
+//         geofenceExpiredAt: geofence.expiresAt
+//       });
 
-      // Store in ML data for analysis
-      await MLData.create({
-        userId: geofence.userId,
-        geofenceId: geofence._id,
-        geofenceCreatedAt: geofence.createdAt,
-        timestamp: new Date(),
-        crossCount: geofence.crossCount,
-        weatherConditions: geofence.weatherConditions,
-        dayOfWeek: new Date().getDay(),
-        timeOfDay: getTimeOfDay(),
-        duration: geofence.duration
-      });
+//       // Store in ML data for analysis
+//       await MLData.create({
+//         userId: geofence.userId,
+//         geofenceId: geofence._id,
+//         geofenceCreatedAt: geofence.createdAt,
+//         timestamp: new Date(),
+//         crossCount: geofence.crossCount,
+//         weatherConditions: geofence.weatherConditions,
+//         dayOfWeek: new Date().getDay(),
+//         timeOfDay: getTimeOfDay(),
+//         duration: geofence.duration
+//       });
 
-      // Deactivate geofence
-      geofence.isActive = false;
-      await geofence.save();
-    }
-  } catch (error) {
-    console.error('Error in geofence expiration cron job:', error);
-  }
-});
+//       // Deactivate geofence
+//       geofence.isActive = false;
+//       await geofence.save();
+//     }
+//   } catch (error) {
+//     console.error('Error in geofence expiration cron job:', error);
+//   }
+// });
 
 // Error handling middleware
 app.use((err, req, res, next) => {

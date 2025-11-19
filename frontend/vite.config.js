@@ -1,17 +1,18 @@
-import { defineConfig } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    port: 5173, // optional, default
+    port: 5173,
     proxy: {
       "/api": {
-        target: "http://localhost:5000", // your backend
+        target: "http://localhost:5001",
         changeOrigin: true,
         secure: false,
+        rewrite: (path) => path,
       },
     },
   }

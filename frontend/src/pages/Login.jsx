@@ -1,12 +1,21 @@
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { ToastContainer, toast } from "react-toastify";
-import { useDispatch } from "react-redux";
-import { loginSuccess } from "../redux/slices/authSlice";
 import "react-toastify/dist/ReactToastify.css";
+import { loginSuccess } from "../redux/slices/authSlice";
 
 function Login() {
   const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const { isAuthenticated } = useSelector((state) => state.auth);
+
+  // Redirect if already logged in
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
 
   const [form, setForm] = useState({
     login: "",
@@ -45,12 +54,12 @@ function Login() {
 
       const data = await res.json();
 
-      const dispatch = useDispatch();
-
       if (data.success) {
         dispatch(loginSuccess(data.data)); // store user & token globally
         toast.success("✅ Login successful!");
-        navigate("/dashboard");
+        setTimeout(() => {
+          navigate("/dashboard");
+        }, 1000);
 
       } else {
         toast.error(data.message || "Invalid credentials. Please try again.", {

@@ -1,17 +1,20 @@
-import React, { useState, useEffect } from "react";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Circle,
+  MapContainer,
+  Marker,
+  Popup,
+  TileLayer,
+  useMap,
+  useMapEvents,
+} from "react-leaflet";
+import { useDispatch, useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import { useSidebar } from "../context/SidebarContext"; // Import the context
-import {
-  MapContainer,
-  TileLayer,
-  Marker,
-  Circle,
-  Popup,
-  useMap,
-} from "react-leaflet";
-import "leaflet/dist/leaflet.css";
-import L from "leaflet";
-import { useSelector } from "react-redux";
+import { updateProfile } from "../redux/slices/authSlice";
 
 // Custom User Icon
 const userIcon = new L.Icon({
@@ -19,6 +22,14 @@ const userIcon = new L.Icon({
   iconSize: [40, 40],
   iconAnchor: [20, 40],
   popupAnchor: [0, -40],
+});
+
+// Custom Geofence Center Icon
+const geofenceIcon = new L.Icon({
+  iconUrl: "https://cdn-icons-png.flaticon.com/512/684/684908.png",
+  iconSize: [30, 30],
+  iconAnchor: [15, 30],
+  popupAnchor: [0, -30],
 });
 
 // Recenter map on user movement
@@ -30,8 +41,22 @@ function RecenterMap({ location }) {
   return null;
 }
 
+// Map click handler component
+function MapClickHandler({ onMapClick }) {
+  useMapEvents({
+    click: (e) => {
+      if (onMapClick) {
+        onMapClick(e.latlng);
+      }
+    },
+  });
+  return null;
+}
+
 function Dashboard() {
   const { isCollapsed } = useSidebar(); // Get collapse state
+  const dispatch = useDispatch();
+  const mapRef = useRef(null);
   const [userLocation, setUserLocation] = useState({
     lat: 28.6139,
     lng: 77.209,
@@ -40,12 +65,42 @@ function Dashboard() {
   const [alertCount, setAlertCount] = useState(0);
   const [activityFeed, setActivityFeed] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [userDataLoading, setUserDataLoading] = useState(true);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [isInsideGeofence, setIsInsideGeofence] = useState(false);
+  const [nearestGeofence, setNearestGeofence] = useState(null);
+  const [mapClickLocation, setMapClickLocation] = useState(null);
+  const [locationAccuracy, setLocationAccuracy] = useState(null);
+  const [mapLayer, setMapLayer] = useState("street"); // street, satellite, terrain, dark
   const { user, token, isAuthenticated } = useSelector((state) => state.auth);
+  const navigate = useNavigate();
 
   useEffect(() => {
-    if (!isAuthenticated) navigate("/login");
-  })
+    if (!isAuthenticated) {
+      navigate("/login");
+    }
+  }, [isAuthenticated, navigate]);
+
+  // 🔄 Fetch user profile details
+  const fetchUserProfile = async () => {
+    try {
+      setUserDataLoading(true);
+      const res = await fetch("/api/users/profile", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+
+      if (data.success && data.data) {
+        // Update Redux store with latest user data
+        dispatch(updateProfile(data.data));
+        console.log("User profile fetched:", data.data);
+      }
+    } catch (err) {
+      console.error("Error fetching user profile:", err);
+    } finally {
+      setUserDataLoading(false);
+    }
+  };
 
   // Update time every second
   useEffect(() => {
@@ -53,7 +108,7 @@ function Dashboard() {
     return () => clearInterval(timer);
   }, []);
 
-  // 🛰️ Track live user location
+  // 🛰️ Track live user location with enhanced accuracy
   useEffect(() => {
     if (navigator.geolocation) {
       const watchId = navigator.geolocation.watchPosition(
@@ -62,6 +117,7 @@ function Dashboard() {
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
           });
+          setLocationAccuracy(pos.coords.accuracy);
         },
         (err) => console.error("Geolocation error:", err),
         { enableHighAccuracy: true, maximumAge: 0, timeout: 5000 }
@@ -71,6 +127,97 @@ function Dashboard() {
       alert("Geolocation is not supported by this browser.");
     }
   }, []);
+
+  // 🔍 Calculate distance between two points (Haversine formula)
+  const calculateDistance = (lat1, lon1, lat2, lon2) => {
+    const R = 6371e3; // Earth radius in meters
+    const φ1 = (lat1 * Math.PI) / 180;
+    const φ2 = (lat2 * Math.PI) / 180;
+    const Δφ = ((lat2 - lat1) * Math.PI) / 180;
+    const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+
+    const a =
+      Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+      Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+    return R * c; // Distance in meters
+  };
+
+  // 🎯 Check if user is inside any geofence
+  useEffect(() => {
+    if (geofences.length > 0 && userLocation) {
+      let inside = false;
+      let nearest = null;
+      let minDistance = Infinity;
+
+      geofences.forEach((geo) => {
+        const distance = calculateDistance(
+          userLocation.lat,
+          userLocation.lng,
+          geo.latitude,
+          geo.longitude
+        );
+
+        // Find nearest geofence
+        if (distance < minDistance) {
+          minDistance = distance;
+          nearest = { ...geo, distance: Math.round(distance) };
+        }
+
+        // Check if inside geofence
+        if (distance <= geo.radius && geo.isActive) {
+          inside = true;
+        }
+      });
+
+      setIsInsideGeofence(inside);
+      setNearestGeofence(nearest);
+    }
+  }, [userLocation, geofences]);
+
+  // 🗺️ Handle map clicks
+  const handleMapClick = (latlng) => {
+    setMapClickLocation({
+      lat: latlng.lat,
+      lng: latlng.lng,
+    });
+    console.log("Map clicked at:", latlng);
+  };
+
+  // 🗺️ Map layer tiles configuration
+  const mapLayers = {
+    street: {
+      name: "Street Map",
+      url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      icon: "fa-road",
+    },
+    satellite: {
+      name: "Satellite View",
+      url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      attribution: '&copy; <a href="https://www.esri.com/">Esri</a>',
+      icon: "fa-satellite",
+    },
+    terrain: {
+      name: "Terrain Map",
+      url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+      attribution: '&copy; <a href="https://opentopomap.org">OpenTopoMap</a>',
+      icon: "fa-mountain",
+    },
+    dark: {
+      name: "Dark Mode",
+      url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+      attribution: '&copy; <a href="https://carto.com/">CARTO</a>',
+      icon: "fa-moon",
+    },
+    security: {
+      name: "Security View",
+      url: "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a> HOT',
+      icon: "fa-shield-alt",
+    },
+  };
 
   // 🔄 Fetch active geofence(s)
   const fetchGeofences = async () => {
@@ -111,14 +258,22 @@ function Dashboard() {
   useEffect(() => {
     const loadDashboard = async () => {
       setLoading(true);
-      await Promise.all([fetchGeofences(), fetchAlertsSummary()]);
+      await Promise.all([
+        fetchUserProfile(),
+        fetchGeofences(),
+        fetchAlertsSummary(),
+      ]);
       setLoading(false);
     };
-    loadDashboard();
+    
+    if (isAuthenticated && token) {
+      loadDashboard();
 
-    const interval = setInterval(loadDashboard, 30000);
-    return () => clearInterval(interval);
-  }, []);
+      // Refresh data every 30 seconds
+      const interval = setInterval(loadDashboard, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [isAuthenticated, token]);
 
   // 🚨 Panic button API
   const handlePanic = async () => {
@@ -196,11 +351,35 @@ function Dashboard() {
             <div>
               <h1 className="text-4xl font-bold text-white mb-2 flex items-center">
                 <i className="fas fa-th-large mr-4 text-purple-400"></i>
-                Dashboard Overview
+                Welcome back, {userDataLoading ? (
+                  <i className="fas fa-spinner fa-spin ml-2 text-purple-400"></i>
+                ) : (
+                  user?.name || 'User'
+                )}!
               </h1>
               <p className="text-purple-200 text-sm">
                 Real-time monitoring and security management
               </p>
+              {!userDataLoading && user && (
+                <div className="mt-2 flex items-center gap-4 text-sm">
+                  <span className="text-purple-300 flex items-center">
+                    <i className="fas fa-envelope mr-2"></i>
+                    {user.email}
+                  </span>
+                  <span className="text-purple-300 flex items-center">
+                    <i className="fas fa-phone mr-2"></i>
+                    {user.mobile}
+                  </span>
+                  <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                    user.isVerified 
+                      ? 'bg-green-500/20 text-green-400' 
+                      : 'bg-yellow-500/20 text-yellow-400'
+                  }`}>
+                    <i className={`fas ${user.isVerified ? 'fa-check-circle' : 'fa-exclamation-circle'} mr-1`}></i>
+                    {user.isVerified ? 'Verified' : 'Unverified'}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="text-right">
               <div className="text-white text-2xl font-semibold">
@@ -302,10 +481,39 @@ function Dashboard() {
               <div className="lg:col-span-2">
                 <div className="bg-white/10 backdrop-blur-xl rounded-2xl p-6 border border-white/20 hover:shadow-xl hover:shadow-purple-500/20 transition-all duration-300">
                   <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-2xl font-bold text-white flex items-center">
-                      <i className="fas fa-map-marked-alt mr-3 text-purple-400"></i>
-                      Live Geofence Map
-                    </h2>
+                    <div>
+                      <h2 className="text-2xl font-bold text-white flex items-center">
+                        <i className="fas fa-map-marked-alt mr-3 text-purple-400"></i>
+                        Live Geofence Map
+                      </h2>
+                      <div className="flex items-center gap-4 mt-2 text-sm">
+                        {/* Geofence Status */}
+                        <span className={`flex items-center px-3 py-1 rounded-lg ${
+                          isInsideGeofence 
+                            ? 'bg-green-500/20 text-green-400' 
+                            : 'bg-gray-500/20 text-gray-400'
+                        }`}>
+                          <i className={`fas fa-shield-alt mr-2 ${isInsideGeofence ? 'animate-pulse' : ''}`}></i>
+                          {isInsideGeofence ? 'Inside Geofence' : 'Outside Geofence'}
+                        </span>
+                        
+                        {/* Location Accuracy */}
+                        {locationAccuracy && (
+                          <span className="flex items-center text-purple-300">
+                            <i className="fas fa-crosshairs mr-2"></i>
+                            Accuracy: ±{Math.round(locationAccuracy)}m
+                          </span>
+                        )}
+                        
+                        {/* Nearest Geofence */}
+                        {nearestGeofence && (
+                          <span className="flex items-center text-blue-300">
+                            <i className="fas fa-map-pin mr-2"></i>
+                            {nearestGeofence.distance}m to {nearestGeofence.name}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                     <button
                       onClick={handlePanic}
                       className="px-6 py-3 bg-gradient-to-r from-red-600 to-pink-600 hover:from-red-700 hover:to-pink-700 text-white font-bold rounded-xl shadow-lg hover:shadow-2xl hover:shadow-red-500/50 transition-all duration-300 transform hover:scale-105"
@@ -315,74 +523,184 @@ function Dashboard() {
                     </button>
                   </div>
 
+                  {/* Map Layer Selector */}
+                  <div className="mb-4 flex flex-wrap gap-2">
+                    {Object.entries(mapLayers).map(([key, layer]) => (
+                      <button
+                        key={key}
+                        onClick={() => setMapLayer(key)}
+                        className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all duration-300 ${
+                          mapLayer === key
+                            ? 'bg-gradient-to-r from-purple-600 to-blue-600 text-white shadow-lg shadow-purple-500/50'
+                            : 'bg-white/10 text-purple-200 hover:bg-white/20 hover:text-white'
+                        }`}
+                      >
+                        <i className={`fas ${layer.icon}`}></i>
+                        <span>{layer.name}</span>
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="relative rounded-xl overflow-hidden border-2 border-white/20 h-[500px]">
                     <MapContainer
+                      ref={mapRef}
                       center={[userLocation.lat, userLocation.lng]}
                       zoom={13}
                       style={{ height: "100%", width: "100%" }}
+                      zoomControl={true}
                     >
-                      <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                      <TileLayer 
+                        url={mapLayers[mapLayer].url}
+                        attribution={mapLayers[mapLayer].attribution}
+                        key={mapLayer}
+                      />
                       <RecenterMap location={userLocation} />
+                      <MapClickHandler onMapClick={handleMapClick} />
 
+                      {/* User Location Marker */}
                       <Marker
                         position={[userLocation.lat, userLocation.lng]}
                         icon={userIcon}
                       >
-                        <Popup>📍 You are here</Popup>
+                        <Popup>
+                          <div className="text-gray-900 min-w-[200px]">
+                            <b className="text-lg">📍 Your Location</b>
+                            <br />
+                            <span className="text-sm">
+                              Lat: {userLocation.lat.toFixed(6)}
+                              <br />
+                              Lng: {userLocation.lng.toFixed(6)}
+                            </span>
+                            {locationAccuracy && (
+                              <>
+                                <br />
+                                <span className="text-sm text-green-600">
+                                  Accuracy: ±{Math.round(locationAccuracy)}m
+                                </span>
+                              </>
+                            )}
+                            <br />
+                            <span className={`text-sm font-semibold ${
+                              isInsideGeofence ? 'text-green-600' : 'text-gray-600'
+                            }`}>
+                              Status: {isInsideGeofence ? '✅ Inside Zone' : '🔓 Outside Zone'}
+                            </span>
+                          </div>
+                        </Popup>
                       </Marker>
 
-                      {geofences.map((geo) => (
-                        <Circle
-                          key={geo._id}
-                          center={[geo.latitude, geo.longitude]}
-                          radius={geo.radius}
-                          pathOptions={{
-                            color: geo.isActive ? "#10b981" : "#ef4444",
-                            fillColor: geo.isActive
-                              ? "rgba(16, 185, 129, 0.2)"
-                              : "rgba(239, 68, 68, 0.2)",
-                            fillOpacity: 0.4,
-                            weight: 3,
-                          }}
+                      {/* Map Click Marker */}
+                      {mapClickLocation && (
+                        <Marker
+                          position={[mapClickLocation.lat, mapClickLocation.lng]}
                         >
                           <Popup>
                             <div className="text-gray-900">
-                              <b>{geo.name}</b>
+                              <b>📌 Selected Location</b>
                               <br />
-                              Radius: {geo.radius}m
+                              Lat: {mapClickLocation.lat.toFixed(6)}
                               <br />
-                              Duration: {geo.duration}h
-                              <br />
-                              Status:{" "}
-                              <span
-                                className={
-                                  geo.isActive
-                                    ? "text-green-600 font-semibold"
-                                    : "text-red-600 font-semibold"
-                                }
-                              >
-                                {geo.isActive ? "Active" : "Inactive"}
-                              </span>
+                              Lng: {mapClickLocation.lng.toFixed(6)}
                             </div>
                           </Popup>
-                        </Circle>
+                        </Marker>
+                      )}
+
+                      {/* Geofence Circles and Center Markers */}
+                      {geofences.map((geo) => (
+                        <React.Fragment key={geo._id}>
+                          {/* Geofence Circle */}
+                          <Circle
+                            center={[geo.latitude, geo.longitude]}
+                            radius={geo.radius}
+                            pathOptions={{
+                              color: geo.isActive ? "#10b981" : "#ef4444",
+                              fillColor: geo.isActive
+                                ? "rgba(16, 185, 129, 0.2)"
+                                : "rgba(239, 68, 68, 0.2)",
+                              fillOpacity: 0.4,
+                              weight: 3,
+                            }}
+                          >
+                            <Popup>
+                              <div className="text-gray-900 min-w-[250px]">
+                                <b className="text-lg">{geo.name}</b>
+                                <br />
+                                <div className="mt-2 space-y-1">
+                                  <div className="flex justify-between">
+                                    <span>📏 Radius:</span>
+                                    <span className="font-semibold">{geo.radius}m</span>
+                                  </div>
+                                  <div className="flex justify-between">
+                                    <span>⏱️ Duration:</span>
+                                    <span className="font-semibold">{geo.duration}h</span>
+                                  </div>
+                                  <div className="flex justify-between">
+                                    <span>📍 Center:</span>
+                                    <span className="text-xs">
+                                      {geo.latitude.toFixed(4)}, {geo.longitude.toFixed(4)}
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between items-center">
+                                    <span>Status:</span>
+                                    <span
+                                      className={`px-2 py-1 rounded text-xs font-semibold ${
+                                        geo.isActive
+                                          ? "bg-green-100 text-green-600"
+                                          : "bg-red-100 text-red-600"
+                                      }`}
+                                    >
+                                      {geo.isActive ? "🟢 Active" : "🔴 Inactive"}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </Popup>
+                          </Circle>
+                          
+                          {/* Geofence Center Marker */}
+                          <Marker
+                            position={[geo.latitude, geo.longitude]}
+                            icon={geofenceIcon}
+                          >
+                            <Popup>
+                              <div className="text-gray-900">
+                                <b>{geo.name} - Center</b>
+                                <br />
+                                <span className="text-sm">
+                                  Lat: {geo.latitude.toFixed(6)}
+                                  <br />
+                                  Lng: {geo.longitude.toFixed(6)}
+                                </span>
+                              </div>
+                            </Popup>
+                          </Marker>
+                        </React.Fragment>
                       ))}
                     </MapContainer>
                   </div>
 
-                  {/* Map Legend */}
-                  <div className="mt-4 flex items-center justify-center gap-6 text-sm">
-                    <div className="flex items-center">
-                      <div className="w-4 h-4 bg-green-500 rounded-full mr-2"></div>
+                  {/* Enhanced Map Legend */}
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-4 text-sm">
+                    <div className="flex items-center bg-white/5 px-3 py-2 rounded-lg">
+                      <div className="w-4 h-4 bg-green-500 rounded-full mr-2 shadow-lg shadow-green-500/50"></div>
                       <span className="text-purple-200">Active Zone</span>
                     </div>
-                    <div className="flex items-center">
-                      <div className="w-4 h-4 bg-red-500 rounded-full mr-2"></div>
+                    <div className="flex items-center bg-white/5 px-3 py-2 rounded-lg">
+                      <div className="w-4 h-4 bg-red-500 rounded-full mr-2 shadow-lg shadow-red-500/50"></div>
                       <span className="text-purple-200">Inactive Zone</span>
                     </div>
-                    <div className="flex items-center">
-                      <div className="w-4 h-4 bg-blue-500 rounded-full mr-2"></div>
+                    <div className="flex items-center bg-white/5 px-3 py-2 rounded-lg">
+                      <i className="fas fa-user text-blue-400 mr-2"></i>
                       <span className="text-purple-200">Your Position</span>
+                    </div>
+                    <div className="flex items-center bg-white/5 px-3 py-2 rounded-lg">
+                      <i className="fas fa-map-pin text-purple-400 mr-2"></i>
+                      <span className="text-purple-200">Zone Center</span>
+                    </div>
+                    <div className="flex items-center bg-white/5 px-3 py-2 rounded-lg">
+                      <i className="fas fa-mouse-pointer text-yellow-400 mr-2"></i>
+                      <span className="text-purple-200">Click to Mark</span>
                     </div>
                   </div>
                 </div>

@@ -1,28 +1,70 @@
-import React, { useEffect, useState } from "react";
-import Sidebar from "../components/Sidebar";
-import { useSidebar } from "../context/SidebarContext";
-import {
-  MapContainer,
-  TileLayer,
-  Marker,
-  Circle,
-  Popup,
-} from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Circle,
+  MapContainer,
+  Marker,
+  Popup,
+  TileLayer,
+  useMap,
+  useMapEvents,
+} from "react-leaflet";
+import { useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
+import { toast, ToastContainer } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
+import Sidebar from "../components/Sidebar";
+import { useSidebar } from "../context/SidebarContext";
 
 // 📍 Custom markers
 const geoIcon = new L.Icon({
   iconUrl: "https://cdn-icons-png.flaticon.com/512/684/684908.png",
   iconSize: [28, 28],
+  iconAnchor: [14, 28],
+  popupAnchor: [0, -28],
 });
 const userIcon = new L.Icon({
   iconUrl: "https://cdn-icons-png.flaticon.com/512/64/64113.png",
   iconSize: [32, 32],
+  iconAnchor: [16, 32],
+  popupAnchor: [0, -32],
 });
+const markerIcon = new L.Icon({
+  iconUrl: "https://cdn-icons-png.flaticon.com/512/684/684908.png",
+  iconSize: [35, 35],
+  iconAnchor: [17.5, 35],
+  popupAnchor: [0, -35],
+});
+
+// Map click handler component
+function MapClickHandler({ onClick, enabled }) {
+  useMapEvents({
+    click: (e) => {
+      if (onClick && enabled) {
+        onClick(e.latlng);
+      }
+    },
+  });
+  return null;
+}
+
+// Recenter map component
+function RecenterMap({ location }) {
+  const map = useMap();
+  useEffect(() => {
+    if (location) {
+      map.setView([location.lat, location.lng], map.getZoom());
+    }
+  }, [location, map]);
+  return null;
+}
 
 function Geofence() {
   const { isCollapsed } = useSidebar();
+  const navigate = useNavigate();
+  const { token, isAuthenticated } = useSelector((state) => state.auth);
+  const mapRef = useRef(null);
   const [userLocation, setUserLocation] = useState({ lat: 26.2183, lng: 78.1828 });
   const [geofences, setGeofences] = useState([]);
   const [form, setForm] = useState({
@@ -35,39 +77,109 @@ function Geofence() {
     condition: "",
   });
   const [loading, setLoading] = useState(false);
+  const [fetchLoading, setFetchLoading] = useState(true);
+  const [locationError, setLocationError] = useState(null);
+  const [mapLayer, setMapLayer] = useState("street");
+  const [clickToAddMode, setClickToAddMode] = useState(false);
+  const [tempMarker, setTempMarker] = useState(null);
+  const [previewRadius, setPreviewRadius] = useState(100);
+  const [mapClickCount, setMapClickCount] = useState(0);
 
-  const token = localStorage.getItem("token");
+  // 🗺️ Map layer tiles configuration
+  const mapLayers = {
+    street: {
+      name: "Street",
+      url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      icon: "fa-road",
+    },
+    satellite: {
+      name: "Satellite",
+      url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      icon: "fa-satellite",
+    },
+    terrain: {
+      name: "Terrain",
+      url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+      icon: "fa-mountain",
+    },
+    dark: {
+      name: "Dark",
+      url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+      icon: "fa-moon",
+    },
+    security: {
+      name: "Security",
+      url: "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+      icon: "fa-shield-alt",
+    },
+  };
+
+  // Check authentication
+  useEffect(() => {
+    if (!isAuthenticated) {
+      toast.error("Please login to access this page");
+      navigate("/login");
+    }
+  }, [isAuthenticated, navigate]);
 
   // 🧭 Fetch user location
   useEffect(() => {
     if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition((pos) => {
-        setUserLocation({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        });
-      });
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setUserLocation({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          });
+          setLocationError(null);
+          toast.success("📍 Location detected successfully");
+        },
+        (err) => {
+          console.error("Geolocation error:", err);
+          setLocationError(err.message);
+          toast.warning("⚠️ Could not get your location. Using default.");
+        }
+      );
+    } else {
+      setLocationError("Geolocation not supported");
+      toast.error("❌ Geolocation is not supported by this browser");
     }
   }, []);
 
   // 🔄 Load active geofences from backend
   const fetchActiveGeofences = async () => {
+    if (!token) return;
+    
     try {
+      setFetchLoading(true);
       const res = await fetch("/api/geofence/active", {
         headers: { Authorization: `Bearer ${token}` },
       });
+      
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`);
+      }
+      
       const data = await res.json();
       if (data.success && data.data) {
         setGeofences(Array.isArray(data.data) ? data.data : [data.data]);
+      } else {
+        setGeofences([]);
       }
     } catch (err) {
       console.error("Error fetching geofences:", err);
+      toast.error("⚠️ Failed to fetch geofences");
+      setGeofences([]);
+    } finally {
+      setFetchLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchActiveGeofences();
-  }, []);
+    if (isAuthenticated && token) {
+      fetchActiveGeofences();
+    }
+  }, [isAuthenticated, token]);
 
   // 📦 Create geofence
   const handleAddGeofence = async (e) => {
@@ -80,8 +192,39 @@ function Geofence() {
     const duration = parseInt(form.duration, 10);
     const temperature = parseFloat(form.temperature);
 
+    // Validation
+    if (!form.name || form.name.trim() === "") {
+      toast.warning("⚠️ Please enter a geofence name");
+      setLoading(false);
+      return;
+    }
+
     if (!latitude || !longitude || !radius) {
-      alert("⚠️ Please enter valid latitude, longitude, and radius.");
+      toast.warning("⚠️ Please enter valid latitude, longitude, and radius");
+      setLoading(false);
+      return;
+    }
+
+    if (latitude < -90 || latitude > 90) {
+      toast.warning("⚠️ Latitude must be between -90 and 90");
+      setLoading(false);
+      return;
+    }
+
+    if (longitude < -180 || longitude > 180) {
+      toast.warning("⚠️ Longitude must be between -180 and 180");
+      setLoading(false);
+      return;
+    }
+
+    if (radius < 50 || radius > 5000) {
+      toast.warning("⚠️ Radius must be between 50 and 5000 meters");
+      setLoading(false);
+      return;
+    }
+
+    if (![6, 12, 24].includes(duration)) {
+      toast.warning("⚠️ Duration must be 6, 12, or 24 hours");
       setLoading(false);
       return;
     }
@@ -94,13 +237,13 @@ function Geofence() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          name: form.name.toString() || `Geo-${Date.now()}`,
+          name: form.name.trim(),
           latitude,
           longitude,
           radius,
           duration,
           weatherConditions: {
-            temperature,
+            temperature: temperature || 25,
             condition: form.condition || "Clear",
           },
         }),
@@ -108,7 +251,7 @@ function Geofence() {
 
       const data = await res.json();
       if (data.success) {
-        alert("✅ Geofence created successfully!");
+        toast.success("✅ Geofence created successfully!");
         fetchActiveGeofences();
         setForm({
           name: "",
@@ -120,10 +263,11 @@ function Geofence() {
           condition: "",
         });
       } else {
-        alert("❌ Failed to create geofence.");
+        toast.error(data.message || "❌ Failed to create geofence");
       }
     } catch (err) {
       console.error("Error creating geofence:", err);
+      toast.error("⚠️ Network error. Please try again");
     } finally {
       setLoading(false);
     }
@@ -140,14 +284,67 @@ function Geofence() {
       });
       const data = await res.json();
       if (data.success) {
-        alert("🗑️ Geofence deleted successfully");
+        toast.success("🗑️ Geofence deleted successfully");
         fetchActiveGeofences();
       } else {
-        alert("❌ Failed to delete geofence");
+        toast.error(data.message || "❌ Failed to delete geofence");
       }
     } catch (err) {
       console.error("Error deleting geofence:", err);
+      toast.error("⚠️ Network error while deleting");
     }
+  };
+
+  // Use current location
+  const useCurrentLocation = () => {
+    if (userLocation && userLocation.lat && userLocation.lng) {
+      setForm({
+        ...form,
+        lat: userLocation.lat.toFixed(6),
+        lng: userLocation.lng.toFixed(6),
+      });
+      setTempMarker({ lat: userLocation.lat, lng: userLocation.lng });
+      toast.info("📍 Current location set");
+    } else {
+      toast.error("❌ Location not available");
+    }
+  };
+
+  // 🗺️ Handle map click to add location
+  const handleMapClick = (latlng) => {
+    if (clickToAddMode) {
+      setForm({
+        ...form,
+        lat: latlng.lat.toFixed(6),
+        lng: latlng.lng.toFixed(6),
+      });
+      setTempMarker({ lat: latlng.lat, lng: latlng.lng });
+      setMapClickCount(mapClickCount + 1);
+      toast.success(`📍 Location selected: ${latlng.lat.toFixed(4)}, ${latlng.lng.toFixed(4)}`);
+    }
+  };
+
+  // Toggle click-to-add mode
+  const toggleClickToAdd = () => {
+    setClickToAddMode(!clickToAddMode);
+    if (!clickToAddMode) {
+      toast.info("🗺️ Click on map to select location");
+    } else {
+      toast.info("🚫 Click-to-add mode disabled");
+    }
+  };
+
+  // Update preview radius
+  useEffect(() => {
+    if (form.radius) {
+      setPreviewRadius(Number(form.radius));
+    }
+  }, [form.radius]);
+
+  // Clear temp marker when form is reset
+  const clearTempMarker = () => {
+    setTempMarker(null);
+    setClickToAddMode(false);
   };
 
   // 🛰️ Check location
@@ -202,6 +399,8 @@ function Geofence() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-900 via-purple-900 to-violet-900 flex">
+      <ToastContainer position="top-right" autoClose={3000} />
+      
       {/* Font Awesome */}
       <link
         rel="stylesheet"
@@ -280,13 +479,14 @@ function Geofence() {
                 <div className="space-y-2">
                   <label className="text-sm font-semibold text-purple-100 block">
                     <i className="fas fa-tag mr-2 text-purple-300"></i>
-                    Geofence Name
+                    Geofence Name *
                   </label>
                   <input
                     type="text"
                     placeholder="e.g., Home, Office"
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    required
                     className="w-full px-4 py-3 bg-white/5 border-2 border-white/20 rounded-xl text-white placeholder-purple-300/50 focus:outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-500/20 transition-all"
                   />
                 </div>
@@ -294,47 +494,85 @@ function Geofence() {
                 <div className="space-y-2">
                   <label className="text-sm font-semibold text-purple-100 block">
                     <i className="fas fa-map-pin mr-2 text-purple-300"></i>
-                    Latitude
+                    Latitude *
                   </label>
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="26.2183"
-                    value={form.lat}
-                    onChange={(e) => setForm({ ...form, lat: e.target.value })}
-                    className="w-full px-4 py-3 bg-white/5 border-2 border-white/20 rounded-xl text-white placeholder-purple-300/50 focus:outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-500/20 transition-all"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="26.2183"
+                      value={form.lat}
+                      onChange={(e) => setForm({ ...form, lat: e.target.value })}
+                      required
+                      className="flex-1 px-4 py-3 bg-white/5 border-2 border-white/20 rounded-xl text-white placeholder-purple-300/50 focus:outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-500/20 transition-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={useCurrentLocation}
+                      className="px-4 py-3 bg-blue-500/20 border-2 border-blue-400/30 text-blue-300 rounded-xl hover:bg-blue-500/30 hover:border-blue-400/50 transition-all"
+                      title="Use current location"
+                    >
+                      <i className="fas fa-crosshairs"></i>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-2">
                   <label className="text-sm font-semibold text-purple-100 block">
                     <i className="fas fa-map-marker-alt mr-2 text-purple-300"></i>
-                    Longitude
+                    Longitude *
                   </label>
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="78.1828"
-                    value={form.lng}
-                    onChange={(e) => setForm({ ...form, lng: e.target.value })}
-                    className="w-full px-4 py-3 bg-white/5 border-2 border-white/20 rounded-xl text-white placeholder-purple-300/50 focus:outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-500/20 transition-all"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="78.1828"
+                      value={form.lng}
+                      onChange={(e) => setForm({ ...form, lng: e.target.value })}
+                      required
+                      className="flex-1 px-4 py-3 bg-white/5 border-2 border-white/20 rounded-xl text-white placeholder-purple-300/50 focus:outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-500/20 transition-all"
+                    />
+                    {tempMarker && (
+                      <button
+                        type="button"
+                        onClick={clearTempMarker}
+                        className="px-4 py-3 bg-red-500/20 border-2 border-red-400/30 text-red-300 rounded-xl hover:bg-red-500/30 hover:border-red-400/50 transition-all"
+                        title="Clear selected location"
+                      >
+                        <i className="fas fa-times"></i>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-2">
                   <label className="text-sm font-semibold text-purple-100 block">
                     <i className="fas fa-ruler-combined mr-2 text-purple-300"></i>
-                    Radius (meters)
+                    Radius (m) *
                   </label>
                   <input
                     type="number"
                     placeholder="500"
+                    min="50"
+                    max="5000"
                     value={form.radius}
                     onChange={(e) => setForm({ ...form, radius: e.target.value })}
                     required
                     className="w-full px-4 py-3 bg-white/5 border-2 border-white/20 rounded-xl text-white placeholder-purple-300/50 focus:outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-500/20 transition-all"
                   />
                 </div>
+              </div>
+
+              {/* Use Current Location Button */}
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={useCurrentLocation}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl transition-all duration-300 flex items-center gap-2"
+                >
+                  <i className="fas fa-crosshairs"></i>
+                  Use My Current Location
+                </button>
               </div>
 
               {/* Row 2: Duration, Temperature, Weather Condition */}
@@ -412,36 +650,172 @@ function Geofence() {
           {/* Map */}
           <div className="lg:col-span-2 bg-white/10 backdrop-blur-xl rounded-2xl border border-white/20 overflow-hidden hover:shadow-xl hover:shadow-purple-500/20 transition-all duration-300">
             <div className="p-6 border-b border-white/20">
-              <h2 className="text-2xl font-bold text-white flex items-center">
-                <i className="fas fa-globe mr-3 text-purple-400"></i>
-                Interactive Map View
-              </h2>
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-2xl font-bold text-white flex items-center">
+                  <i className="fas fa-globe mr-3 text-purple-400"></i>
+                  Interactive Map View
+                </h2>
+                
+                {/* Click-to-Add Toggle */}
+                <button
+                  onClick={toggleClickToAdd}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all duration-300 ${
+                    clickToAddMode
+                      ? 'bg-gradient-to-r from-green-600 to-emerald-600 text-white shadow-lg shadow-green-500/50 animate-pulse'
+                      : 'bg-white/10 text-purple-200 hover:bg-white/20 hover:text-white'
+                  }`}
+                >
+                  <i className={`fas ${clickToAddMode ? 'fa-map-pin' : 'fa-hand-pointer'}`}></i>
+                  <span>{clickToAddMode ? 'Click on Map' : 'Enable Click Mode'}</span>
+                </button>
+              </div>
+              
+              {/* Status Indicator */}
+              {clickToAddMode && (
+                <div className="mb-4 p-3 bg-green-500/20 border border-green-400/30 rounded-lg flex items-center gap-2 text-green-300">
+                  <i className="fas fa-info-circle"></i>
+                  <span className="text-sm font-medium">Click anywhere on the map to set geofence location</span>
+                </div>
+              )}
+              
+              {/* Map Stats */}
+              <div className="flex flex-wrap gap-4 mb-4 text-sm">
+                <span className="flex items-center text-purple-300">
+                  <i className="fas fa-draw-polygon mr-2"></i>
+                  Active Geofences: <strong className="ml-1">{geofences.filter(g => g.isActive).length}</strong>
+                </span>
+                <span className="flex items-center text-blue-300">
+                  <i className="fas fa-map-marked-alt mr-2"></i>
+                  Total Zones: <strong className="ml-1">{geofences.length}</strong>
+                </span>
+                {tempMarker && (
+                  <span className="flex items-center text-yellow-300">
+                    <i className="fas fa-crosshairs mr-2"></i>
+                    Selected: <strong className="ml-1">{tempMarker.lat.toFixed(4)}, {tempMarker.lng.toFixed(4)}</strong>
+                  </span>
+                )}
+              </div>
+              
+              {/* Map Layer Selector */}
+              <div className="flex flex-wrap gap-2">
+                {Object.entries(mapLayers).map(([key, layer]) => (
+                  <button
+                    key={key}
+                    onClick={() => setMapLayer(key)}
+                    className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-all duration-300 ${
+                      mapLayer === key
+                        ? 'bg-gradient-to-r from-purple-600 to-blue-600 text-white shadow-lg'
+                        : 'bg-white/10 text-purple-200 hover:bg-white/20 hover:text-white'
+                    }`}
+                  >
+                    <i className={`fas ${layer.icon}`}></i>
+                    <span>{layer.name}</span>
+                  </button>
+                ))}
+              </div>
             </div>
             
             <div className="relative h-[500px] rounded-b-2xl overflow-hidden">
+              {/* Map cursor indicator */}
+              {clickToAddMode && (
+                <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[1000] bg-green-500 text-white px-4 py-2 rounded-full shadow-lg font-semibold text-sm animate-bounce">
+                  🎯 Click to Select Location
+                </div>
+              )}
+              
               <MapContainer
+                ref={mapRef}
                 center={[userLocation.lat, userLocation.lng]}
                 zoom={13}
-                style={{ height: "100%", width: "100%" }}
+                style={{ height: "100%", width: "100%", cursor: clickToAddMode ? 'crosshair' : 'grab' }}
+                zoomControl={true}
               >
-                <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                <TileLayer 
+                  url={mapLayers[mapLayer].url}
+                  key={mapLayer}
+                />
+                <RecenterMap location={userLocation} />
+                <MapClickHandler onClick={handleMapClick} enabled={clickToAddMode} />
 
+                {/* User Location Marker */}
                 <Marker position={[userLocation.lat, userLocation.lng]} icon={userIcon}>
-                  <Popup>📍 You are here</Popup>
+                  <Popup>
+                    <div className="text-gray-900 min-w-[150px]">
+                      <b className="text-lg">📍 Your Location</b>
+                      <br />
+                      <span className="text-sm">
+                        Lat: {userLocation.lat.toFixed(6)}
+                        <br />
+                        Lng: {userLocation.lng.toFixed(6)}
+                      </span>
+                    </div>
+                  </Popup>
                 </Marker>
 
+                {/* Temporary Marker for Selected Location */}
+                {tempMarker && (
+                  <>
+                    <Marker 
+                      position={[tempMarker.lat, tempMarker.lng]} 
+                      icon={markerIcon}
+                    >
+                      <Popup>
+                        <div className="text-gray-900 min-w-[200px]">
+                          <b className="text-lg">📌 Selected Location</b>
+                          <br />
+                          <span className="text-sm">
+                            Lat: {tempMarker.lat.toFixed(6)}
+                            <br />
+                            Lng: {tempMarker.lng.toFixed(6)}
+                          </span>
+                          <br />
+                          <span className="text-xs text-green-600 font-semibold">
+                            ✅ Ready to create geofence
+                          </span>
+                        </div>
+                      </Popup>
+                    </Marker>
+                    {/* Preview Circle */}
+                    {previewRadius > 0 && (
+                      <Circle
+                        center={[tempMarker.lat, tempMarker.lng]}
+                        radius={previewRadius}
+                        pathOptions={{
+                          color: "#fbbf24",
+                          fillColor: "rgba(251, 191, 36, 0.2)",
+                          fillOpacity: 0.4,
+                          weight: 2,
+                          dashArray: "5, 10",
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+
+                {/* Existing Geofences */}
                 {geofences.map((geo) => (
                   <React.Fragment key={geo._id}>
                     <Marker position={[geo.latitude, geo.longitude]} icon={geoIcon}>
                       <Popup>
-                        <div className="text-gray-900">
-                          <b>{geo.name}</b>
+                        <div className="text-gray-900 min-w-[200px]">
+                          <b className="text-lg">{geo.name}</b>
                           <br />
-                          Radius: {geo.radius}m
-                          <br />
-                          Duration: {geo.duration}h
-                          <br />
-                          Status: <span className={geo.isActive ? "text-green-600 font-semibold" : "text-red-600 font-semibold"}>{geo.isActive ? "Active" : "Inactive"}</span>
+                          <div className="mt-2 space-y-1 text-sm">
+                            <div>📏 Radius: <strong>{geo.radius}m</strong></div>
+                            <div>⏱️ Duration: <strong>{geo.duration}h</strong></div>
+                            <div>📍 Location: <span className="text-xs">{geo.latitude.toFixed(4)}, {geo.longitude.toFixed(4)}</span></div>
+                            {geo.temperature && (
+                              <div>🌡️ Temperature: <strong>{geo.temperature}°C</strong></div>
+                            )}
+                            {geo.condition && (
+                              <div>☁️ Weather: <strong className="capitalize">{geo.condition}</strong></div>
+                            )}
+                            <div>
+                              Status: <span className={geo.isActive ? "text-green-600 font-semibold" : "text-red-600 font-semibold"}>
+                                {geo.isActive ? "🟢 Active" : "🔴 Inactive"}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       </Popup>
                     </Marker>
@@ -574,6 +948,18 @@ function Geofence() {
                             <p className="text-purple-300 mb-1"><i className="fas fa-calendar-times mr-2"></i>Expires At</p>
                             <p className="text-white font-semibold">{new Date(geo.expiresAt).toLocaleDateString()}</p>
                           </div>
+                          {geo.temperature && (
+                            <div>
+                              <p className="text-purple-300 mb-1"><i className="fas fa-temperature-high mr-2"></i>Temperature</p>
+                              <p className="text-white font-semibold">{geo.temperature}°C</p>
+                            </div>
+                          )}
+                          {geo.condition && (
+                            <div>
+                              <p className="text-purple-300 mb-1"><i className="fas fa-cloud-sun mr-2"></i>Weather</p>
+                              <p className="text-white font-semibold capitalize">{geo.condition}</p>
+                            </div>
+                          )}
                         </div>
                       </div>
 
