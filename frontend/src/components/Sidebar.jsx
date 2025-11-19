@@ -2,6 +2,8 @@ import { useState } from "react";
 import { FaBell, FaChevronLeft, FaChevronRight, FaCog, FaHistory, FaHome, FaMapMarkerAlt, FaSignOutAlt, FaUserFriends } from "react-icons/fa";
 import { useDispatch, useSelector } from "react-redux";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { toast, ToastContainer } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
 import { useSidebar } from "../context/SidebarContext"; // Import context
 import { logout } from "../redux/slices/authSlice";
 import LogoutPopup from "./LogoutModal";
@@ -20,8 +22,27 @@ function Sidebar() {
   // 🧹 Logout handler
   const dispatch = useDispatch();
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     try {
+      // Get token for API call
+      const token = localStorage.getItem('token');
+      
+      // Optional: Call backend logout endpoint
+      if (token) {
+        try {
+          await fetch('/api/auth/logout', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Content-Type': 'application/json'
+            }
+          });
+        } catch (apiError) {
+          console.warn('Backend logout call failed:', apiError);
+          // Continue with client-side logout even if backend call fails
+        }
+      }
+      
       // Clear Redux state
       dispatch(logout());
       
@@ -31,19 +52,22 @@ function Sidebar() {
       // Clear any additional session data
       sessionStorage.clear();
       
-      // Navigate to homepage
-      navigate("/", { replace: true });
+      // Show success message
+      toast.success('✅ Logged out successfully!');
       
-      // Force reload to clear any cached state
+      // Navigate to login page
       setTimeout(() => {
-        window.location.href = "/";
-      }, 100);
+        navigate("/login", { replace: true });
+      }, 500);
+      
     } catch (error) {
       console.error("Logout error:", error);
-      // Fallback: force clear and redirect to homepage
+      // Fallback: force clear and redirect
       localStorage.clear();
       sessionStorage.clear();
-      window.location.href = "/";
+      dispatch(logout());
+      toast.error('⚠️ Logout error, but you have been logged out.');
+      navigate("/login", { replace: true });
     }
   };
 
@@ -58,6 +82,7 @@ function Sidebar() {
 
   return (
     <>
+      <ToastContainer position="top-right" autoClose={3000} />
       <aside className={`fixed left-0 top-0 h-screen bg-gradient-to-b from-gray-900 via-purple-900 to-gray-900 border-r border-white/10 flex flex-col transition-all duration-300 z-50 ${
         isCollapsed ? "w-20" : "w-64"
       }`}>

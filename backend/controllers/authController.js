@@ -253,3 +253,23 @@ exports.resetPassword = async (req, res) => {
     });
   }
 };
+
+// Logout user
+exports.logout = async (req, res) => {
+  try {
+    // In a stateless JWT system, logout is primarily handled client-side
+    // This endpoint can be used for logging/analytics or token blacklisting in the future
+    
+    res.status(200).json({
+      success: true,
+      message: 'Logout successful'
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error in logout',
+      error: error.message
+    });
+  }
+};
